@@ -8,7 +8,7 @@ import { markdownApi } from "./platform-markdown.js";
 // Reviews (md-review and Done), Escape and "From this terminal" by Johannes Hund (https://github.com/h0ru5),
 // from his remix https://github.com/h0ru5/herdr-md-review.
 // Changed by adbl (https://github.com/adbl): md-view, panels reused per tab and pane, one text size
-// for every panel with zoom commands, palette entries.
+// for every panel with zoom commands, palette entries, edits kept when a panel closes unsaved.
 // markdown-handler.sh leaves .md paths opened from outside in data/kanso-open; watchOpens picks them up.
 // bin/md-view opens a file in a split or a tab; bin/md-review does too, then waits for Done.
 // doc.js and blocks.js come from Kanso's kanso-panel.
@@ -229,7 +229,8 @@ export default class MarkdownPanel extends View {
   // md-view drops the records of tabs and splits that are gone.
   async close() {
     if (this.window) setShared(WINDOW_KEY, false);
-    await this.doc?.flush().catch(() => {});
+    // Edits that can't be saved now come back when a panel shows the file again.
+    if (this.doc && !(await this.doc.flush().catch(() => false))) this.doc.keepDraft();
   }
 
   // Another machine's folder can't be watched from here: one stat, and a read only when it changed.
@@ -327,7 +328,8 @@ export default class MarkdownPanel extends View {
         .when(reviewing, (el) => el.child(div().id("md-done").flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(12)
           .bg(t.raised).border_1().border_color(t.border).tooltip("Review done: tell the agent").hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.done(cx)).child("Done")))
-        .child(button("md-close", "close", "Close", (cx) => this.closePanel(cx))))
+        // A pane or tab closes with Herdr's own pane buttons; a window has none.
+        .when(this.window, (el) => el.child(button("md-close", "close", "Close", (cx) => this.closePanel(cx)))))
       .when(Boolean(this.notice), (el) => el.child(div().flex_none().px(14).py(6).text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.notice ?? "")))
       .child(doc ? doc.body(t, "md-doc") : this.listView(t));
   }

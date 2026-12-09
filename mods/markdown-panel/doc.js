@@ -1,5 +1,6 @@
 // From Kanso, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
-// Changed by adbl (https://github.com/adbl): the text size follows the panel's zoom.
+// Changed by adbl (https://github.com/adbl): the text size follows the panel's zoom; a save that fails
+// says so and waits for Retry; edits a closed panel couldn't save come back with the file.
 import { serviceOn } from "./platform-host.js";
 import { paths } from "./platform-paths.js";
 import { fileApi } from "./platform-files.js";
@@ -9,6 +10,7 @@ import { readTextFile, writeTextFile, theme, settings, home, appHome } from "her
 import { parseBlocks, joinBlocks, headingOf, headingLine, parseTable, tableLines } from "./blocks.js";
 import { skeleton, breathe, quietLink, tokens } from "./ui.js";
 import { bring, appRelative, markdownParts, staleView, bytesLabel, copyFailure } from "./remote-file.js";
+import { keepDraft, takeDraft } from "./drafts.js";
 
 export function readingLines(t) {
   const { line } = skeleton({ border: t.border });
@@ -48,6 +50,8 @@ export class MarkdownDoc {
     this.cells = null;
     this.source = null;  // the whole file as Markdown, while "Source" is on
     this.conflict = false; this.saving = false; this.seq = 0;
+    this.failed = null;    // why the last save failed; saving waits for Retry then
+    this.restored = false; // showing edits a closed panel couldn't save
     this.error = null; this.big = false; this.shots = new Map(); this.shotSeq = 0;
     this.scale = 1; // multiplies every text size of the document
   }
@@ -76,6 +80,7 @@ export class MarkdownDoc {
         if (text == null) { this.miss("This file is no longer available"); return; }
         if (String(text).includes("\0")) { this.miss("Binary file: nothing to show"); return; }
         this.error = null; this.held = null; this.fresh = Date.now();
+        if (this.saved === null && this.restore(text, cx)) return;
         if (text === this.saved) { if (this.on) this.pictures(cx); return; }
         // Yours, not saved yet, and the file moved on: you choose which stays.
         if (this.dirty) { this.conflict = true; this.disk = text; return; }
@@ -86,6 +91,25 @@ export class MarkdownDoc {
         if (this.path === path) this.miss(this.on ? copyFailure(e, this.on) : `Cannot read this file: ${e?.message ?? e}`);
       } finally { cx.notify(); }
     });
+  }
+
+  // Edits kept by a panel that closed before saving them: shown unsaved, and saved as usual
+  // unless the file changed since they were made, which shows the conflict bar.
+  restore(text, cx) {
+    const draft = this.on ? null : takeDraft(this.path, this.on);
+    if (!draft || draft.text === text) return false;
+    this.big = text.length > MAX_TEXT;
+    this.saved = draft.saved === text ? text : draft.saved;
+    this.setText(draft.text);
+    this.restored = true;
+    if (draft.saved === text) this.later(cx);
+    else { this.conflict = true; this.disk = text; }
+    return true;
+  }
+
+  // For a panel going away with edits it couldn't save.
+  keepDraft() {
+    if (this.dirty && !this.on && this.saved !== null) keepDraft(this.path, this.on, { saved: this.saved, text: this.text });
   }
 
   // A later miss keeps the document; the panel shows its age.
@@ -199,24 +223,31 @@ export class MarkdownDoc {
     cx.timer.after(AUTOSAVE_MS, (cx) => { if (seq === this.seq) this.save(cx); });
   }
 
-  save(cx) {
-    if (!this.dirty || this.saving || this.conflict || this.on) return;
+  // retry: a save asked for (Retry, Cmd+S); after a failure, typing alone doesn't try again.
+  save(cx, retry = false) {
+    if (!this.dirty || this.saving || this.conflict || this.on || (this.failed && !retry)) return;
     const text = this.text, expected = this.saved;
-    this.saving = true; cx.notify();
+    this.saving = true; this.failed = null; cx.notify();
     cx.spawn(async (cx) => {
       try {
         await writeTextFile(this.path, text, expected);
-        this.saved = text; this.savedAt = Date.now();
-      } catch {
-        // The file changed on disk after it was read: read it to show the choice.
-        const disk = await readTextFile(this.path, { on: this.on }).catch(() => null);
-        if (disk !== null && disk !== expected) { this.conflict = true; this.disk = disk; }
+        this.saved = text; this.savedAt = Date.now(); this.restored = false;
+      } catch (e) {
+        await this.refused(e, expected);
       } finally {
         this.saving = false;
-        if (this.dirty && !this.conflict) this.later(cx);
+        if (this.dirty && !this.conflict && !this.failed) this.later(cx);
         cx.notify();
       }
     });
+  }
+
+  // A refused write is a conflict when the file changed on disk after it was read, else a failure.
+  async refused(e, expected) {
+    const disk = await readTextFile(this.path, { on: this.on }).catch(() => null);
+    if (disk !== null && disk !== expected) { this.conflict = true; this.disk = disk; }
+    // Herdr's error names the call it came from; the reason after it is what matters here.
+    else this.failed = String(e?.message ?? e ?? "the file could not be written").replace(/^`[^`]*`:\s*/, "");
   }
 
   // False when it could not save: the file changed on disk and the choice is shown.
@@ -224,12 +255,8 @@ export class MarkdownDoc {
     this.seq = this.seq + 1;
     if (!this.dirty || this.on) return !this.conflict;
     if (this.conflict) return false;
-    try { await writeTextFile(this.path, this.text, this.saved); this.saved = this.text; return true; }
-    catch {
-      const disk = await readTextFile(this.path, { on: this.on }).catch(() => null);
-      if (disk !== null) { this.conflict = true; this.disk = disk; }
-      return false;
-    }
+    try { await writeTextFile(this.path, this.text, this.saved); this.saved = this.text; this.failed = null; return true; }
+    catch (e) { await this.refused(e, this.saved); return false; }
   }
 
   keepMine(cx) {
@@ -268,7 +295,7 @@ export class MarkdownDoc {
 
   key(e, cx) {
     const cmd = e.modifiers?.platform || e.modifiers?.control;
-    if (cmd && e.key === "s") { this.seq = this.seq + 1; this.save(cx); cx.stop_propagation(); }
+    if (cmd && e.key === "s") { this.seq = this.seq + 1; this.save(cx, true); cx.stop_propagation(); }
     else if (e.key === "escape" && this.active !== null) { this.close(); cx.notify(); cx.stop_propagation(); }
   }
 
@@ -279,7 +306,8 @@ export class MarkdownDoc {
   }
 
   controls(t, prefix) {
-    const state = this.on ? "Read only" : this.big ? "Too large to edit" : this.conflict ? "" : this.saving ? "Saving…" : this.dirty ? "Edited" : this.savedAt ? "Saved" : "";
+    const state = this.on ? "Read only" : this.big ? "Too large to edit" : this.conflict || this.failed ? "" : this.saving ? "Saving…"
+      : this.restored ? "Unsaved edits restored" : this.dirty ? "Edited" : this.savedAt ? "Saved" : "";
     return [
       ...(state ? [div().text_size(11.5).text_color(t.dim).child(state)] : []),
       ...(this.canEdit ? [div().id(`${prefix}-source`).h(24).px(9).flex().items_center().rounded(6).cursor_pointer().text_size(12).font_medium()
@@ -297,7 +325,10 @@ export class MarkdownDoc {
     const conflict = this.conflict ? h_flex().flex_none().px(16).py(8).gap(8).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child("The file changed on disk while you edited it."))
       .child(this.pill(`${id}-mine`, "Keep mine", t, (cx) => this.keepMine(cx), true))
-      .child(this.pill(`${id}-theirs`, "Take the file's", t, (cx) => this.takeTheirs(cx))) : null;
+      .child(this.pill(`${id}-theirs`, "Take the file's", t, (cx) => this.takeTheirs(cx)))
+      : this.failed ? h_flex().flex_none().px(16).py(8).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked).whitespace_normal().child(`Not saved: ${this.failed}`))
+        .child(this.pill(`${id}-retry`, this.saving ? "Saving…" : "Retry", t, (cx) => this.save(cx, true), true)) : null;
     const main = this.source
       ? div().flex_1().min_h(0).px(6).py(4).child(Editor.new(this.source).size_full())
       : div().id(`${id}-scroll`).flex_1().min_h(0).overflow_y_scrollbar()

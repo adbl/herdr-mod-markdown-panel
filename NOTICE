@@ -25,6 +25,7 @@ from herdr-md-review.
 
 Changes in this repository by adbl: md-view, opening and reusing panels per
 tab and pane, one text size for every panel with zoom commands, palette
-entries, and md-review opening beside the calling terminal or in a tab. Files
-with changes say so in their header; mod.json, which can't hold comments, was
-changed too.
+entries, md-review opening beside the calling terminal or in a tab, a save
+failure shown with Retry, and unsaved edits kept when a panel closes (after
+Kanso's drafts). Files with changes say so in their header; mod.json, which
+can't hold comments, was changed too.
