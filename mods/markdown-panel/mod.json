@@ -1,0 +1,10 @@
+{
+  "place": "none",
+  "title": "Markdown",
+  "overlay": { "kind": "window", "width": 560, "height": 0.9, "key": "markdown-panel" },
+  "palette": [
+    { "title": "markdown: refresh", "when": "focused", "command": "markdown-panel.refresh", "words": "markdown reload read again" },
+    { "title": "markdown: zoom in", "when": "focused", "command": "markdown-panel.zoom_in", "words": "markdown font size bigger larger" },
+    { "title": "markdown: zoom out", "when": "focused", "command": "markdown-panel.zoom_out", "words": "markdown font size smaller" }
+  ]
+}

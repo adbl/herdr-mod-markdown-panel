@@ -2,8 +2,8 @@ herdr-mod-markdown-panel, a Markdown panel mod for the Herdr app
 Copyright 2026 adbl (https://github.com/adbl)
 
 This mod is derived from the markdown panel in Kanso by jlopezlira
-(https://github.com/jlopezlira/herdr-kanso, Apache License 2.0), whose NOTICE
-reads in part:
+(https://github.com/jlopezlira/herdr-kanso, Apache License 2.0). From Kanso's
+NOTICE:
 
   Kanso, a layout for the Herdr app
   Copyright 2026 jlopezlira
@@ -18,10 +18,13 @@ reads in part:
   "From this terminal" list come from herdr-md-review by Johannes Hund
   (https://github.com/h0ru5/herdr-md-review, Apache License 2.0).
 
-  The icons in markdown-panel/mods/markdown-panel/icons are from Lucide
-  (https://lucide.dev, ISC License).
+Icons: mods/markdown-panel/icons/chevron-left.svg is from Lucide
+(https://lucide.dev, ISC License), by way of Kanso; Lucide's notice is in
+mods/markdown-panel/icons/LICENSE-lucide.txt. close.svg and refresh.svg come
+from herdr-md-review.
 
 Changes in this repository by adbl: md-view, opening and reusing panels per
-tab and pane, a shared text size with zoom commands, palette entries, and
-md-review opening beside the calling terminal or in a tab. Files with changes
-say so in their header; mod.json, which can't hold comments, was changed too.
+tab and pane, one text size for every panel with zoom commands, palette
+entries, and md-review opening beside the calling terminal or in a tab. Files
+with changes say so in their header; mod.json, which can't hold comments, was
+changed too.

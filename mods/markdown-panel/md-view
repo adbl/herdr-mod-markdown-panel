@@ -1,0 +1,68 @@
+#!/bin/sh
+# By adbl (https://github.com/adbl). Apache-2.0.
+# Opens a Markdown file in Herdr's markdown panel and returns.
+#   md-view <file.md>        split in beside the calling terminal
+#   md-view --tab <file.md>  in a tab of its own
+#   md-view --rule           the rule for agents, printed only inside Herdr
+# A panel already showing the file there is shown instead of opening another.
+# Herdr terminals set HC_TERMINAL_ID; outside Herdr there is no panel to open.
+if [ "$1" = --rule ]; then
+  # printf, not a here-document: sh keeps those in a temp file, which a sandbox may not allow.
+  [ -n "$HC_TERMINAL_ID" ] && printf '%s\n' '## Showing Markdown in Herdr' \
+    'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. For my review, use `md-review`.'
+  exit 0
+fi
+[ -n "$HC_TERMINAL_ID" ] || { echo "md-view: not running inside Herdr; give the path in chat instead" >&2; exit 2; }
+mode=split; [ "$1" = --tab ] && { mode=tab; shift; }
+[ -f "$1" ] || { echo "usage: md-view [--tab] <file.md>" >&2; exit 1; }
+home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
+p=$(realpath "$1")
+tabs=$home/data/markdown-panel-tabs panes=$home/data/markdown-panel-panes
+fail() { echo "md-view: $1" >&2; exit 1; }
+field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+
+if [ "$mode" = tab ]; then
+  # The panel records each tab's file in $tabs.
+  tab=
+  for f in "$tabs"/*; do
+    [ -f "$f" ] && [ "$(cat "$f")" = "$p" ] && { tab=${f##*/}; break; }
+  done
+  # A record left by a tab that no longer exists is stale.
+  if [ -n "$tab" ] && ! herdr-app ls 2>/dev/null | grep -q "\"$tab\""; then rm -f "$tabs/$tab"; tab=; fi
+  if [ -n "$tab" ]; then
+    herdr-app do tab.select --id "$tab" >/dev/null || fail "cannot show the tab for $p"
+  else
+    args=$(python3 -c 'import json, os, sys; print(json.dumps({"mod": "markdown-panel", "name": os.path.basename(sys.argv[1]), "props": {"file": sys.argv[1]}}))' "$p") || fail "cannot build the tab arguments"
+    made=$(herdr-app do tab.new "$args") || fail "cannot open the markdown panel (is it installed?)"
+    # The panel can't tell which tab is its own when it starts, so the record is made here.
+    tab=$(printf '%s' "$made" | field tab) && mkdir -p "$tabs" && printf '%s' "$p" > "$tabs/$tab"
+  fi
+  exit 0
+fi
+
+# The calling terminal's tab and pane; a sub-agent has no pane, so its parent's.
+# Unknown (not shown in this window): the focused ones.
+here=$(herdr-app ls 2>/dev/null | python3 -c '
+import json, sys
+def holds(t, want):
+    return t.get("terminal") == want or any(holds(s, want) for s in t.get("sub_agents") or [])
+for space in json.load(sys.stdin)["spaces"]:
+    for tab in space["tabs"]:
+        for t in tab["terminals"]:
+            if t.get("pane") and holds(t, sys.argv[1]):
+                print(tab["id"], t["pane"]); sys.exit()
+' "$HC_TERMINAL_ID")
+[ -n "$here" ] || here=$(herdr-app status 2>/dev/null | python3 -c 'import json, sys; s = json.load(sys.stdin); print(s["tab"], s["focused_pane"])')
+tab=${here% *} pane=${here#* }
+[ -n "$tab" ] && [ -n "$pane" ] || fail "cannot tell which tab to split"
+
+# The panel records each split's file in $panes as <tab>_<pane>; focusing fails once the pane is gone.
+for f in "$panes/${tab}_"*; do
+  [ -f "$f" ] && [ "$(cat "$f")" = "$p" ] || continue
+  herdr-app do pane.focus --pane "${f##*_}" >/dev/null 2>&1 && exit 0
+  rm -f "$f"
+done
+args=$(python3 -c 'import json, sys; print(json.dumps({"direction": "right", "pane": sys.argv[2], "mod": "markdown-panel", "props": {"file": sys.argv[1]}}))' "$p" "$pane") || fail "cannot build the split arguments"
+made=$(herdr-app do pane.split "$args") || fail "cannot open the markdown panel (is it installed?)"
+split=$(printf '%s' "$made" | field pane) && mkdir -p "$panes" && printf '%s' "$p" > "$panes/${tab}_$split"
+exit 0
