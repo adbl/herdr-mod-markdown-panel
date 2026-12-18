@@ -1,7 +1,7 @@
 // By adbl (https://github.com/adbl). Apache-2.0.
 // A prepared diff (see diff.js), shown read only. It stands in for a MarkdownDoc in the panel.
 import { div, svg } from "gpui-kit";
-import { v_flex, TextView } from "gpui-base";
+import { v_flex, TextView, ScrollHandle } from "gpui-base";
 import { readTextFile, shared, setShared } from "herdr";
 import { paths } from "./platform-paths.js";
 import { readDiff, layout, layoutInline, tint, foldSame } from "./diff.js";
@@ -12,6 +12,9 @@ const CLEAR = "#00000000";
 // or "pairs" (as they were, above what they became).
 const STYLE_KEY = "markdown-panel.diff-style";
 const diffStyle = () => (shared(STYLE_KEY) === "pairs" ? "pairs" : "inline");
+// The change markers beside the scrollbar show this long after the last scroll.
+const MARKS_MS = 1200;
+const PAD_TOP = 14, PAD_BOTTOM = 24, GAP = 10;
 
 const frontMarks = (md, marks) => {
   const body = [4, md.lastIndexOf("\n---")];
@@ -20,8 +23,10 @@ const frontMarks = (md, marks) => {
 
 export class DiffDoc {
   // path: the prepared diff, a JSON file on this machine.
-  constructor(path, icons) {
-    this.path = path; this.on = null; this.icons = icons;
+  // review: a review's changes, shown to read the file by: no folding of unchanged blocks.
+  constructor(path, icons, review = false) {
+    this.path = path; this.on = null; this.icons = icons; this.inReview = review;
+    this.scroll = ScrollHandle.new(); this.heights = []; this.scrolledAt = 0;
     this.raw = null; this.data = null; this.views = null; this.error = null;
     this.only = false; // unchanged blocks folded away
     this.scale = 1;
@@ -47,7 +52,7 @@ export class DiffDoc {
         const raw = await readTextFile(this.path);
         if (raw == null) throw new Error("the file is no longer there");
         if (raw !== this.raw) {
-          this.data = readDiff(raw); this.views = {}; this.raw = raw;
+          this.data = readDiff(raw); this.views = {}; this.raw = raw; this.heights = [];
         }
         this.error = null;
       } catch (e) {
@@ -78,8 +83,8 @@ export class DiffDoc {
       this.toggle(t, `${prefix}-pairs`, svg(`${this.icons}/rows.svg`).size(14), pairs,
         pairs ? "Inline: each changed block once, removed text struck through" : "Before / after: each changed block as it was, above what it became",
         () => setShared(STYLE_KEY, pairs ? "inline" : "pairs")),
-      this.toggle(t, `${prefix}-only`, svg(`${this.icons}/plus-minus.svg`).size(14), this.only,
-        this.only ? "Show the whole document" : "Changes only: hide the blocks that did not change", () => { this.only = !this.only; }),
+      ...(this.inReview ? [] : [this.toggle(t, `${prefix}-only`, svg(`${this.icons}/plus-minus.svg`).size(14), this.only,
+        this.only ? "Show the whole document" : "Changes only: hide the blocks that did not change", () => { this.only = !this.only; this.heights = []; })]),
     ];
   }
 
@@ -89,7 +94,7 @@ export class DiffDoc {
       .when(on, (el) => el.bg(t.selected).text_color(t.foreground))
       .when(!on, (el) => el.text_color(t.muted))
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(tip).on_click((_e, cx) => { flip(); cx.notify(); }).child(label);
+      .tooltip(tip).on_click((_e, cx) => { flip(); this.heights = []; cx.notify(); }).child(label);
   }
 
 
@@ -98,10 +103,40 @@ export class DiffDoc {
     if (!this.items) return readingLines(t);
     const same = this.same;
     const rows = this.only ? foldSame(this.items) : this.items;
-    return div().id(`${id}-scroll`).flex_1().min_h(0).overflow_y_scrollbar()
-      .child(v_flex().flex_none().w_full().max_w(760).px(16).pt(14).pb(24).gap(10)
+    const measured = (el, i) => el.on_size_change((size, cx) => {
+      const h = size.height;
+      if (Math.abs((this.heights[i] ?? -1) - h) > 0.5) { this.heights[i] = h; cx.notify(); }
+    });
+    const scroll = div().id(`${id}-scroll`).size_full().overflow_y_scrollbar().track_scroll(this.scroll)
+      .child(v_flex().flex_none().w_full().max_w(760).px(16).pt(PAD_TOP).pb(PAD_BOTTOM).gap(GAP)
         .when(same, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child(`No changes: ${this.data.old} and ${this.data.new} are the same.`)))
-        .children(rows.map((x, i) => (x.gap ? this.gap(x.gap, i, t, id) : this.block(x, i, t, id)))));
+        .children(rows.map((x, i) => measured(x.gap ? this.gap(x.gap, i, t, id) : this.block(x, i, t, id), i))));
+    return div().id(`${id}-area`).relative().flex_1().min_h(0)
+      .on_scroll_wheel((_e, cx) => {
+        this.scrolledAt = Date.now(); cx.notify();
+        cx.timer.after(MARKS_MS + 50, (cx) => cx.notify());
+      })
+      .child(scroll)
+      .when(!same && Date.now() - this.scrolledAt < MARKS_MS, (el) => el.child(this.markers(rows, t, id)));
+  }
+
+  // Where the changes are in the whole document, drawn down the scrollbar's track.
+  markers(rows, t, id) {
+    const view = this.scroll.viewport_size().height;
+    if (!view || this.scroll.content_size().height <= view || this.heights.length < rows.length) return div();
+    // Measured in the blocks' own sizes, whatever unit they come in.
+    const content = PAD_TOP + PAD_BOTTOM + rows.reduce((sum, _x, i) => sum + (this.heights[i] ?? 0), 0) + GAP * (rows.length - 1);
+    let y = PAD_TOP;
+    const marks = [];
+    rows.forEach((x, i) => {
+      const h = this.heights[i] ?? 0;
+      if (!x.gap && x.kind !== "same") {
+        const color = x.kind === "removed" ? t.ansi1 : x.kind === "added" ? t.ansi2 : this.style === "inline" ? t.ansi3 : x.side === "old" ? t.ansi1 : t.ansi2;
+        marks.push(div().absolute().right(1).w(5).rounded(1).bg(color).top(y / content * view).h(Math.max(3, h / content * view)));
+      }
+      y += h + GAP;
+    });
+    return div().id(`${id}-marks`).absolute().top(0).right(0).bottom(0).w(7).children(marks);
   }
 
   gap(n, i, t, id) {

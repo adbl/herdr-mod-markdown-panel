@@ -1,55 +1,25 @@
 #!/bin/sh
 # By Johannes Hund (https://github.com/h0ru5), from https://github.com/h0ru5/herdr-md-review. Apache-2.0.
 # Changed by adbl (https://github.com/adbl): opens beside the calling terminal or in a tab (--tab);
-# md-view replaces --no-wait.
+# md-view replaces --no-wait; shows the changes since a baseline (--rev, --base, else HEAD).
 # Opens a Markdown file in Herdr's markdown panel for review, waits until Done is
 # clicked there, then prints the reviewer's changes as a diff (empty: no changes).
-#   md-review <file.md>        split in beside the calling terminal
-#   md-review --tab <file.md>  in a tab of its own
-#   md-review --rule           the rule for agents, printed only inside Herdr
+#   md-review <file.md>               split in beside the calling terminal
+#   md-review --tab <file.md>         in a tab of its own
+#   md-review --rev <rev> <file.md>   showing the changes since that git revision
+#   md-review --base <old> <file.md>  showing the changes since that file
+#   md-review --rule                  the rule for agents, printed only inside Herdr
+# Without --rev or --base, a file that differs from git's HEAD shows the changes since HEAD.
 # md-view opens a file without waiting.
 # Herdr terminals set HC_TERMINAL_ID; outside Herdr there is no panel to open.
 if [ "$1" = --rule ]; then
   # printf, not a here-document: sh keeps those in a temp file, which a sandbox may not allow.
   [ -n "$HC_TERMINAL_ID" ] && printf '%s\n' '## Reviews in Herdr' \
-    'When you want me to review a Markdown file (plan, draft, spec), run `md-review <file>` in the background. It opens the file in Herdr'\''s markdown panel, split beside your terminal (`--tab`: in a tab of its own), and exits when I click Done, printing my changes as a diff. Treat that diff as my review comments and act on them. To show me a file without asking for a review, use `md-view`. If it says it is not running inside Herdr, ask me in chat instead.'
+    'When you want me to review a Markdown file (plan, draft, spec), run `md-review <file>` in the background. It opens the file in Herdr'\''s markdown panel, split beside your terminal (`--tab`: in a tab of its own), and exits when I click Done, printing my changes as a diff. Treat that diff as my review comments and act on them. To show me a file without asking for a review, use `md-view`. If it says it is not running inside Herdr, ask me in chat instead.' \
+    '' \
+    'When you change an existing file for my review, I see what changed since git'\''s HEAD (`--rev <rev>`: since another revision). If the file isn'\''t committed, or has uncommitted changes before you start, copy it to your scratch or temp directory before your first edit, then run `md-review --base <copy> <file>`, with the same `--base` in every round of the review. If you write a new version as a new file, use `--base <the old file>`.'
   exit 0
 fi
 [ -n "$HC_TERMINAL_ID" ] || { echo "md-review: not running inside Herdr; ask for the review in chat instead" >&2; exit 2; }
-mode=; [ "$1" = --tab ] && { mode=--tab; shift; }
-[ -n "$1" ] || { echo "usage: md-review [--tab] <file.md>" >&2; exit 1; }
-# A sandbox can hide files the caller sees: report the reason, not just "missing".
-err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-review: cannot read $1: ${err##*: }" >&2; exit 1; }
-home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
-p=$(realpath "$1")
-waiting=$home/data/markdown-review-waiting done_dir=$home/data/markdown-review-done
-fail() { echo "md-review: $1" >&2; exit 1; }
-mkdir -p "$waiting" "$done_dir" || fail "cannot write under $home/data"
-# This review is waiting/<pid>.path until the panel answers done/<pid>; the panel shows Done
-# for the file while any live md-review waits on it, even after the window was closed.
-id=$$ snap=$waiting/$$.snap
-rm -f "$done_dir/$id"
-cp "$p" "$snap" || fail "cannot keep a copy of $p to compare"
-trap 'rm -f "$waiting/$id.path" "$done_dir/$id" "$snap"' EXIT
-trap 'exit 130' INT TERM
-printf '%s' "$p" > "$waiting/$id.path" || fail "cannot record the review"
-# Through sh: a sandbox may let this script start system tools only.
-sh "$(dirname "$(realpath "$0")")/md-view" $mode "$p" || exit 1
-# The wait runs in python, as this process: it can tell when the process that asked is gone
-# (nobody reads the answer then), which sh cannot from inside a sandbox.
-exec python3 -c '
-import os, signal, subprocess, sys, time
-path, snap, record, done = sys.argv[1:]
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
-asker = os.getppid()
-try:
-    while not os.path.exists(done):
-        if asker != 1 and os.getppid() == 1: sys.exit(1)
-        time.sleep(1)
-    print("Review done:", path, flush=True)
-    subprocess.call(["diff", "-u", "--label", "before", "--label", "after", snap, path])
-finally:
-    for f in (record, done, snap):
-        try: os.remove(f)
-        except OSError: pass
-' "$p" "$snap" "$waiting/$id.path" "$done_dir/$id"
+# The wait runs in python, as this process (see review.py). -B: nothing written beside the mod.
+exec python3 -B "$(dirname "$(realpath "$0")")/review.py" "$@"

@@ -46,6 +46,7 @@ md-view notes.md          # beside this terminal; a panel already showing it is 
 md-view --tab notes.md    # in a tab of its own
 md-review plan.md         # the same, then waits for Done and prints your edits as a diff
 md-review --tab plan.md
+md-review --base plan.orig.md plan.md  # shows what changed since plan.orig.md (--rev <rev>: since a git revision)
 md-diff --git plan.md     # what changed since HEAD (--git <rev> plan.md: since <rev>)
 md-diff old.md new.md     # what changed from old.md to new.md; --tab works here too
 ```
@@ -59,8 +60,24 @@ the view:
 
 - Before / after (two stacked rows): each changed block as it was, above what
   it became. The choice is shared by every diff panel.
-- Changes only (±): fold away the blocks that did not change. Running `md-diff` again with the same
-arguments updates the panel already showing it.
+- Changes only (±): fold away the blocks that did not change. Only for
+  `md-diff`, not in a review.
+
+A diff updates by itself when its file is written: running `md-diff` again with
+the same arguments updates the panel already showing it. While scrolling, marks
+beside the scrollbar show where the changes are.
+
+### Reviews of changed files
+
+When an agent changes an existing file for your review, the review opens on the
+changes, as a diff since a baseline: the file at git's HEAD, or with `--rev` or
+`--base`, another revision or file. A file that is new, not committed or no
+different from HEAD opens as it is. The file icon in the header switches between
+the diff and the file itself, to edit it; the diff follows your edits too. Done
+still gives the agent only the edits you made during this round, as a diff.
+
+The baseline stays the same in every round of a review, so each round shows
+everything changed since it, whoever changed it.
 
 The panel does no diffing. It shows a prepared diff, a JSON file that any tool
 can write and open with `md-view --diff <file.json>`:

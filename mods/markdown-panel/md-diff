@@ -16,94 +16,19 @@ and open with `md-view --diff <file.json>`:
 The old text is the "=" and "-" texts joined, the new text the "=" and "+" texts; title,
 path (for links), old and new (the two sides' names) are optional.
 """
-import difflib, hashlib, json, os, re, subprocess, sys
+import hashlib, json, os, subprocess, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mddiff import Failure, read, from_git, prepared, write_json
 
 NAME = "md-diff"
 USAGE = "usage: md-diff [--tab] [--json] (<old.md> <new.md> | --git [<rev>] <file.md>)"
-TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
-# Changed lines keeping less than this share of the shorter side's characters are shown replaced whole.
-KEEP_MIN = 0.5
-
-
-def solid(text):
-    return len(re.sub(r"\s", "", text))
 
 
 def fail(message, code=1):
     print(f"{NAME}: {message}", file=sys.stderr)
     sys.exit(code)
-
-
-def read(path):
-    try:
-        with open(path, encoding="utf-8", newline="") as f:
-            return f.read()
-    except OSError as e:
-        fail(f"cannot read {path}: {e.strerror}")
-    except UnicodeDecodeError:
-        fail(f"{path} is not UTF-8 text")
-
-
-def from_git(rev, path):
-    folder, name = os.path.split(os.path.realpath(path))
-    r = subprocess.run(["git", "-C", folder, "show", f"{rev}:./{name}"], capture_output=True)
-    if r.returncode == 0:
-        return r.stdout.decode("utf-8", "replace")
-    # Not in that revision yet: every line is new.
-    known = subprocess.run(["git", "-C", folder, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], capture_output=True)
-    if known.returncode == 0:
-        return ""
-    fail(f"cannot read {rev}: {r.stderr.decode(errors='replace').strip() or 'not a git revision'}")
-
-
-def words(old, new):
-    """The changes inside changed lines, as (old, new) pairs; equal parts have old == new."""
-    a, b = TOKEN.findall(old), TOKEN.findall(new)
-    m = difflib.SequenceMatcher(None, a, b, autojunk=False)
-    kept = sum(solid("".join(a[i1:i2])) for tag, i1, i2, _, _ in m.get_opcodes() if tag == "equal")
-    if kept < KEEP_MIN * max(min(solid(old), solid(new)), 1):
-        return [(old, new)]
-    parts = [("".join(a[i1:i2]), "".join(b[j1:j2])) for _, i1, i2, j1, j2 in m.get_opcodes()]
-    # Whitespace kept between two changes reads as part of one change.
-    out = []
-    for k, (x, y) in enumerate(parts):
-        small = x == y and 0 < k < len(parts) - 1 and not x.strip()
-        if small and out and out[-1][0] != out[-1][1]:
-            out[-1] = (out[-1][0] + x, out[-1][1] + y)
-        elif out and out[-1][0] != out[-1][1] and x != y:
-            out[-1] = (out[-1][0] + x, out[-1][1] + y)
-        else:
-            out.append((x, y))
-    return out
-
-
-def segments(old, new):
-    a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
-    out = []
-
-    def put(op, text):
-        if not text:
-            return
-        if out and out[-1][0] == op:
-            out[-1][1] += text
-        else:
-            out.append([op, text])
-
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        x, y = "".join(a[i1:i2]), "".join(b[j1:j2])
-        if tag == "equal":
-            put("=", x)
-        elif tag == "replace":
-            for p, q in words(x, y):
-                if p == q:
-                    put("=", p)
-                else:
-                    put("-", p)
-                    put("+", q)
-        else:
-            put("-", x)
-            put("+", y)
-    return out
 
 
 def main(args):
@@ -117,8 +42,7 @@ def main(args):
         if len(args) not in (2, 3):
             fail(USAGE)
         rev, path = (args[1], args[2]) if len(args) == 3 else ("HEAD", args[1])
-        new = read(path)
-        old = from_git(rev, path)
+        new, old = read(path), from_git(rev, path)
         sides = (rev, "working copy")
     elif len(args) == 2:
         old, new = read(args[0]), read(args[1])
@@ -127,9 +51,9 @@ def main(args):
     else:
         fail(USAGE)
     path = os.path.realpath(path)
-    prepared = {"title": os.path.basename(path), "path": path, "old": sides[0], "new": sides[1], "diff": segments(old, new)}
+    data = prepared(path, old, new, sides)
     if as_json:
-        json.dump(prepared, sys.stdout, ensure_ascii=False)
+        json.dump(data, sys.stdout, ensure_ascii=False)
         print()
         return
     if not os.environ.get("HC_TERMINAL_ID"):
@@ -139,17 +63,14 @@ def main(args):
     # Named by what is compared, so running it again updates the panel already showing it.
     key = hashlib.sha1(json.dumps([args[0] == "--git" and sides[0], path, sides]).encode()).hexdigest()[:16]
     out = os.path.join(folder, f"{key}.json")
-    try:
-        os.makedirs(folder, exist_ok=True)
-        with open(out + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(prepared, f, ensure_ascii=False)
-        os.replace(out + ".tmp", out)
-    except OSError as e:
-        fail(f"cannot write {out}: {e.strerror}")
+    write_json(out, data)
     view = os.path.join(os.path.dirname(os.path.realpath(__file__)), "md-view")
     # Through sh: a sandbox may let this script start system tools only.
     sys.exit(subprocess.call(["sh", view, *(["--tab"] if tab else []), "--diff", out]))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except Failure as e:
+        fail(str(e))
