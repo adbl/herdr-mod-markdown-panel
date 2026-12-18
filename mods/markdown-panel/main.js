@@ -29,9 +29,6 @@ const nameOf = (path) => paths.basename(path);
 const OPEN_DIR = "data/kanso-open", REVIEW_DIR = "data/markdown-review", WAITING_DIR = "data/markdown-review-waiting", DONE_DIR = "data/markdown-review-done";
 // What md-view said to compare each file with: { [path]: { base } | { rev } | { auto: true } }.
 const COMPARE_DIR = "data/markdown-panel-compare";
-// Whether a file with changes shows them (else the file itself), one choice for every panel.
-const SHOW_CHANGES_KEY = "markdown-panel.show-changes";
-const showChanges = () => shared(SHOW_CHANGES_KEY) !== false;
 const RECENT_MAX = 15;
 // One file per Markdown tab, named by tab id, holding the path it shows: md-view finds a file's tab here.
 const TABS_DIR = "data/markdown-panel-tabs";
@@ -95,6 +92,8 @@ export default class MarkdownPanel extends View {
     this.doc = null; this.files = null; this.recent = [];
     this.reviewing = []; // the reviews `md-view --review` waits on ({ id, path }); their files show Done
     this.compares = {}; this.changes = null; this.changesError = null; // the shown file's changes (a DiffDoc)
+    // Shown rather than the file itself: again whenever a file opens or md-view asks for it.
+    this.showChanges = true;
     this.notice = null;
     const { on, folder } = placeOf(focused(), spaces(), home());
     this.on = on; this.folder = folder;
@@ -222,6 +221,7 @@ export default class MarkdownPanel extends View {
       this.doc = new MarkdownDoc(path, on, (to) => { if (isMarkdown(to)) this.open(to, cx, on); }, ICONS);
       this.doc.load(cx);
       this.watch(path, cx);
+      this.showChanges = true;
       this.diffAgain(cx);
       this.showing(path, here);
       cx.notify();
@@ -239,7 +239,8 @@ export default class MarkdownPanel extends View {
           try { all = JSON.parse(raw ?? "{}") ?? {}; } catch {}
           const path = this.doc?.path, before = JSON.stringify(this.compares[path]);
           this.compares = all;
-          if (path && JSON.stringify(all[path]) !== before) this.diffAgain(cx);
+          // Each md-view run stamps its record, so running it again shows the changes again.
+          if (path && JSON.stringify(all[path]) !== before) { this.showChanges = true; this.diffAgain(cx); }
           await watchFolder(dir);
         }
       } catch { /* no folder: no changes shown */ }
@@ -380,11 +381,11 @@ export default class MarkdownPanel extends View {
       .child(svg(`${ICONS}/${icon}.svg`).size(14));
     const reviewing = Boolean(doc) && !doc.on && this.reviewing.some((x) => x.path === doc.path);
     // Without a diff (nothing to compare with, or mddiff.py not done yet) the file shows.
-    const changes = this.changes?.of === doc && this.changes.data ? this.changes : null, shown = showChanges();
+    const changes = this.changes?.of === doc && this.changes.data ? this.changes : null, shown = this.showChanges;
     const view = changes && shown ? changes : doc;
     const changesToggle = changes ? [changes.toggle(t, "md-changes", svg(`${ICONS}/file-diff.svg`).size(14), shown,
       shown ? "Edit: the file itself" : `Changes since ${changes.data.old}`,
-      () => { setShared(SHOW_CHANGES_KEY, !shown); if (!shown) doc.close(); })] : [];
+      () => { this.showChanges = !shown; if (!shown) doc.close(); })] : [];
     const notice = this.notice ?? (doc && this.changesError ? `Changes not shown: ${this.changesError}` : null);
     return v_flex().id("markdown-panel").key_context("MarkdownPanel").track_focus(this.handle)
       .on_action("markdown_panel_escape", (_e, cx) => { if (doc && doc.active !== null) { doc.close(); cx.notify(); } else if (props()?.overlay) this.closePanel(cx); })

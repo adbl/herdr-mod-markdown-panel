@@ -17,7 +17,7 @@ if [ "$1" = --rule ]; then
   printf '%s\n' '## Markdown in Herdr' \
     'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. If it says it is not running inside Herdr, give me the path in chat instead.' \
     '' \
-    'When the file is committed in git and changed, `md-view` shows me what changed since HEAD (`--rev <rev>`: since another revision). Before you change an existing Markdown file that isn'\''t committed in git, copy it to your scratch or temp directory, so you can show me what changed with `md-view --base <original-copy> <file>`. If you write a new version as a new file, use `--base <original-file>`. When I ask to see the changes in a Markdown file, show them with `md-view`; don'\''t write a diff yourself.' \
+    'When the file is committed in git and changed, `md-view` shows me what changed since HEAD (`--rev <rev>`: since another revision). Before you change an existing Markdown file that isn'\''t committed in git, copy it to your scratch directory (not /tmp, which may be hidden from md-view), so you can show me what changed with `md-view --base <original-copy> <file>`. If you write a new version as a new file, use `--base <original-file>`. When I ask to see the changes in a Markdown file, show them with `md-view`; don'\''t write a diff yourself.' \
     '' \
     'When you want my review of a Markdown file (plan, draft, spec), run `md-view --review <file>` in the background, with the same `--base` in every round. It exits when I click Done, printing my edits as a diff: treat that diff as my review comments and act on them.'
   exit 0
@@ -57,13 +57,13 @@ fi
 # What the file's changes are shown since, for a panel showing it now or later (it runs mddiff.py).
 if [ "$key" = file ]; then
   python3 -c '
-import json, os, sys
+import json, os, sys, time
 path, folder, rev, base = sys.argv[1:]
 record = os.path.join(folder, "compare.json")
 try:
     with open(record, encoding="utf-8") as f: all = json.load(f)
 except (OSError, ValueError): all = {}
-all[path] = {"base": base} if base else {"rev": rev} if rev else {"auto": True}
+all[path] = {**({"base": base} if base else {"rev": rev} if rev else {"auto": True}), "at": time.time()}
 os.makedirs(folder, exist_ok=True)
 with open(record + ".tmp", "w", encoding="utf-8") as f: json.dump(all, f)
 os.replace(record + ".tmp", record)' "$p" "$home/data/markdown-panel-compare" "$rev" "$base" || fail "cannot record what to compare $p with"

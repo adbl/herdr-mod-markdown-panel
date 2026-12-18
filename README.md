@@ -63,10 +63,10 @@ the scrollbar show where the changes are. In the header:
 - Before / after (two stacked rows): each changed block as it was, above what
   it became.
 
-Both choices are shared by every panel. In a review, Done still gives the agent
-only the edits you made during that round, as a diff. An agent passes the same
-`--base` in every round, so each round shows everything changed since it,
-whoever changed it.
+Before / after is shared by every panel. The changes show again whenever
+`md-view` opens the file. In a review, Done still gives the agent only the edits
+you made during that round, as a diff. An agent passes the same `--base` in
+every round, so each round shows everything changed since it, whoever changed it.
 
 The panel does no diffing: it runs `mddiff.py`, which prints the changes as a
 prepared diff. Any tool can write one and show it, read only, with
