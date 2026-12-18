@@ -1,32 +1,71 @@
 #!/bin/sh
 # By adbl (https://github.com/adbl). Apache-2.0.
 # Opens a Markdown file in Herdr's markdown panel and returns.
-#   md-view <file.md>        split in beside the calling terminal
-#   md-view --tab <file.md>  in a tab of its own
-#   md-view --diff <file.json>  a prepared diff (see md-diff), read only; with --tab too
-#   md-view --rule           the rule for agents, printed only inside Herdr
+#   md-view <file.md>                 split in beside the calling terminal
+#   md-view --tab <file.md>           in a tab of its own
+#   md-view --rev <rev> <file.md>     showing the changes since that git revision
+#   md-view --base <old> <file.md>    showing the changes since that file
+#   md-view --diff <file.json>        a prepared diff (see mddiff.py), read only
+#   md-view --review ...              then waits for Done and prints the reviewer's edits (see review.py)
+#   md-view --rule                    the rule for agents, printed only inside Herdr
+# Without --rev or --base, a file that differs from git's HEAD shows the changes since HEAD.
 # A panel already showing the file there is shown instead of opening another.
 # Herdr terminals set HC_TERMINAL_ID; outside Herdr there is no panel to open.
 if [ "$1" = --rule ]; then
   # printf, not a here-document: sh keeps those in a temp file, which a sandbox may not allow.
   [ -n "$HC_TERMINAL_ID" ] || exit 0
-  diff=; command -v md-diff >/dev/null 2>&1 && diff=' To show me what changed in one, run `md-diff --git <file>` (the changes since HEAD; `--git <rev> <file>` for another revision) or `md-diff <old> <new>`.'
-  printf '%s\n' '## Showing Markdown in Herdr' \
-    "To show me a Markdown file, run \`md-view <file>\` (\`--tab\`: in its own tab). No output means it opened successfully.$diff For my review, use \`md-review\`."
+  printf '%s\n' '## Markdown in Herdr' \
+    'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. When the file is committed in git and changed, I see what changed since HEAD; to compare with something else, add `--base <old file>` or `--rev <rev>`. If it says it is not running inside Herdr, give me the path in chat instead.' \
+    '' \
+    'When you want my review of a Markdown file (plan, draft, spec), run `md-view --review <file>` in the background. It exits when I click Done, printing my edits as a diff: treat that diff as my review comments and act on them. If you change an existing file for my review and it isn'\''t committed, or has uncommitted changes before you start, copy it to your scratch or temp directory before your first edit, then add `--base <copy>`, the same in every round of the review. If you write a new version as a new file, use `--base <the old file>`.'
   exit 0
 fi
 [ -n "$HC_TERMINAL_ID" ] || { echo "md-view: not running inside Herdr; give the path in chat instead" >&2; exit 2; }
-mode=split; [ "$1" = --tab ] && { mode=tab; shift; }
+# A review runs in python, as this process (see review.py), which calls md-view again without --review.
+for a; do [ "$a" = --review ] && review=1; done
+if [ -n "$review" ]; then
+  for a; do shift; [ "$a" = --review ] || set -- "$@" "$a"; done
+  # -B: nothing written beside the mod.
+  exec python3 -B "$(dirname "$(realpath "$0")")/review.py" "$@"
+fi
+usage() { echo "usage: md-view [--tab] [--review] [--rev <rev> | --base <old> | --diff] <file>" >&2; exit 1; }
 # The panel's props name what it shows: {"file": …} or {"diff": …}.
-key=file; [ "$1" = --diff ] && { key=diff; shift; }
-[ "$mode" = split ] && [ "$1" = --tab ] && { mode=tab; shift; }
-[ -n "$1" ] || { echo "usage: md-view [--tab] [--diff] <file>" >&2; exit 1; }
+mode=split key=file rev= base=
+while [ $# -gt 1 ]; do
+  case $1 in
+    --tab) mode=tab; shift ;;
+    --diff) key=diff; shift ;;
+    --rev) [ $# -gt 2 ] || usage; rev=$2; shift 2 ;;
+    --base) [ $# -gt 2 ] || usage; base=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ $# -eq 1 ] && [ -z "$rev" -o -z "$base" ] || usage
+[ "$key" = diff ] && [ -n "$rev$base" ] && usage
 # A sandbox can hide files the caller sees: report the reason, not just "missing".
 err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-view: cannot read $1: ${err##*: }" >&2; exit 1; }
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 p=$(realpath "$1")
 tabs=$home/data/markdown-panel-tabs panes=$home/data/markdown-panel-panes
 fail() { echo "md-view: $1" >&2; exit 1; }
+if [ -n "$base" ]; then
+  err=$(cat -- "$base" 2>&1 >/dev/null) || fail "cannot read $base: ${err##*: }"
+  base=$(realpath "$base")
+fi
+# What the file's changes are shown since, for a panel showing it now or later (it runs mddiff.py).
+if [ "$key" = file ]; then
+  python3 -c '
+import json, os, sys
+path, folder, rev, base = sys.argv[1:]
+record = os.path.join(folder, "compare.json")
+try:
+    with open(record, encoding="utf-8") as f: all = json.load(f)
+except (OSError, ValueError): all = {}
+all[path] = {"base": base} if base else {"rev": rev} if rev else {"auto": True}
+os.makedirs(folder, exist_ok=True)
+with open(record + ".tmp", "w", encoding="utf-8") as f: json.dump(all, f)
+os.replace(record + ".tmp", record)' "$p" "$home/data/markdown-panel-compare" "$rev" "$base" || fail "cannot record what to compare $p with"
+fi
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 # A tab shows the file's name; a diff's is its title.
 name=$(python3 -c '

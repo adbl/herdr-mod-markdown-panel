@@ -1,6 +1,21 @@
 # By adbl (https://github.com/adbl). Apache-2.0.
-"""Prepared diffs of Markdown files, for md-diff and md-review (format: see md-diff)."""
-import difflib, json, os, re, subprocess
+"""Prepares the diff of a Markdown file that Herdr's markdown panel shows, and prints it.
+
+  mddiff.py --base <old.md> <file.md>   the changes since old.md
+  mddiff.py --rev <rev> <file.md>       the changes since a git revision
+  mddiff.py --auto <file.md>            the changes since HEAD; nothing when the file
+                                        is not committed or did not change
+
+The panel does no diffing of its own: it runs this, or shows a diff any tool wrote,
+with `md-view --diff <file.json>`:
+
+  {"title": "plan.md", "path": "/abs/plan.md", "old": "HEAD", "new": "working copy",
+   "diff": [["=", "unchanged text"], ["-", "removed text"], ["+", "added text"]]}
+
+The old text is the "=" and "-" texts joined, the new text the "=" and "+" texts; title,
+path (for links), old and new (the two sides' names) are optional.
+"""
+import difflib, json, os, re, subprocess, sys
 
 TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
 # Changed lines keeping less than this share of the shorter side's characters are shown replaced whole.
@@ -100,3 +115,39 @@ def write_json(out, data):
         os.replace(out + ".tmp", out)
     except OSError as e:
         raise Failure(f"cannot write {out}: {e.strerror}")
+
+
+def compare(path, base=None, rev=None, auto=False):
+    """The prepared diff of path, or None (auto only: nothing to compare)."""
+    now = read(path)
+    path = os.path.realpath(path)
+    if base:
+        return prepared(path, read(base), now, (os.path.basename(base), os.path.basename(path)))
+    if auto:
+        try:
+            old = from_git("HEAD", path)
+        except Failure:
+            return None
+        return prepared(path, old, now, ("HEAD", "working copy")) if old and old != now else None
+    return prepared(path, from_git(rev, path), now, (rev, "working copy"))
+
+
+def main(args):
+    usage = "usage: mddiff.py (--base <old.md> | --rev <rev> | --auto) <file.md>"
+    if len(args) == 3 and args[0] in ("--base", "--rev"):
+        data = compare(args[2], **{args[0][2:]: args[1]})
+    elif len(args) == 2 and args[0] == "--auto":
+        data = compare(args[1], auto=True)
+    else:
+        raise Failure(usage)
+    if data:
+        json.dump(data, sys.stdout, ensure_ascii=False)
+        print()
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Failure as e:
+        print(f"mddiff: {e}", file=sys.stderr)
+        sys.exit(1)

@@ -29,58 +29,49 @@ To update, `git pull` in the clone and copy the folder again.
 The palette has refresh, zoom in and zoom out while a panel has focus; the
 text size is shared by every panel.
 
-## `md-view`, `md-review` and `md-diff`
+## `md-view`
 
-Three scripts in `mods/markdown-panel` for macOS and Linux. They need
-`python3` and work only in a terminal inside Herdr. Put them on your `PATH`,
-for example:
+A script in `mods/markdown-panel` for macOS and Linux. It needs `python3` and
+works only in a terminal inside Herdr. Put it on your `PATH`, for example:
 
 ```sh
 ln -s ~/.config/herdr-app/mods/markdown-panel/md-view ~/.local/bin/md-view
-ln -s ~/.config/herdr-app/mods/markdown-panel/md-review ~/.local/bin/md-review
-ln -s ~/.config/herdr-app/mods/markdown-panel/md-diff ~/.local/bin/md-diff
 ```
 
 ```sh
 md-view notes.md          # beside this terminal; a panel already showing it is reused
 md-view --tab notes.md    # in a tab of its own
-md-review plan.md         # the same, then waits for Done and prints your edits as a diff
-md-review --tab plan.md
-md-review --base plan.orig.md plan.md  # shows what changed since plan.orig.md (--rev <rev>: since a git revision)
-md-diff --git plan.md     # what changed since HEAD (--git <rev> plan.md: since <rev>)
-md-diff old.md new.md     # what changed from old.md to new.md; --tab works here too
+md-view --base old.md new.md  # showing what changed since old.md
+md-view --rev main plan.md    # showing what changed since the main branch
+md-view --review plan.md  # then waits for Done and prints your edits as a diff
+md-view --review --tab --base plan.orig.md plan.md
 ```
 
-### Diffs
+### Changes
 
-A diff shows the whole document, read only. Removed and added blocks are tinted
-red and green. A block that changed is shown once, with the removed text put
-back struck through and the added text marked. Two buttons in the header switch
-the view:
+A file opened with `md-view` shows what changed in it: since
+`--base <file>`, since `--rev <rev>`, or else since git's HEAD. A file that is
+new, not committed or no different from HEAD opens as it is.
 
+The changes show in the whole document, read only. Removed and added blocks are
+tinted red and green. A block that changed is shown once, with the removed text
+put back struck through and the added text marked. While scrolling, marks beside
+the scrollbar show where the changes are. In the header:
+
+- The file icon switches between the changes and the file itself, to edit it.
+  The changes follow every edit, yours or an agent's.
 - Before / after (two stacked rows): each changed block as it was, above what
-  it became. The choice is shared by every diff panel.
-- Changes only (±): fold away the blocks that did not change. Only for
-  `md-diff`, not in a review.
+  it became.
 
-A diff updates by itself when its file is written: running `md-diff` again with
-the same arguments updates the panel already showing it. While scrolling, marks
-beside the scrollbar show where the changes are.
+Both choices are shared by every panel. In a review, Done still gives the agent
+only the edits you made during that round, as a diff. An agent passes the same
+`--base` in every round, so each round shows everything changed since it,
+whoever changed it.
 
-### Reviews of changed files
-
-When an agent changes an existing file for your review, the review opens on the
-changes, as a diff since a baseline: the file at git's HEAD, or with `--rev` or
-`--base`, another revision or file. A file that is new, not committed or no
-different from HEAD opens as it is. The file icon in the header switches between
-the diff and the file itself, to edit it; the diff follows your edits too. Done
-still gives the agent only the edits you made during this round, as a diff.
-
-The baseline stays the same in every round of a review, so each round shows
-everything changed since it, whoever changed it.
-
-The panel does no diffing. It shows a prepared diff, a JSON file that any tool
-can write and open with `md-view --diff <file.json>`:
+The panel does no diffing: it runs `mddiff.py`, which prints the changes as a
+prepared diff. Any tool can write one and show it, read only, with
+`md-view --diff <file.json>`, where Changes only (±) folds away the blocks that
+did not change:
 
 ```json
 {
@@ -93,14 +84,13 @@ can write and open with `md-view --diff <file.json>`:
 ```
 
 The old text is the `=` and `-` texts joined, the new text the `=` and `+`
-texts. Only `diff` is required. `md-diff --json` prints the diff instead of
-opening it.
+texts. Only `diff` is required.
 
-### Letting coding agents use them
+### Letting coding agents use it
 
-`md-view --rule` and `md-review --rule` print a short instruction telling an
-agent how to show you a file or ask for your review. They print nothing outside
-Herdr. For Claude Code, add `SessionStart` hooks to `~/.claude/settings.json`:
+`md-view --rule` prints a short instruction telling an agent how to show you a
+file or ask for your review. It prints nothing outside Herdr. For Claude Code,
+add a `SessionStart` hook to `~/.claude/settings.json`:
 
 ```json
 {
@@ -108,7 +98,6 @@ Herdr. For Claude Code, add `SessionStart` hooks to `~/.claude/settings.json`:
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "command -v md-review >/dev/null && md-review --rule; true" },
           { "type": "command", "command": "command -v md-view >/dev/null && md-view --rule; true" }
         ]
       }

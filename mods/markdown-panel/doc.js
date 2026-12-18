@@ -48,7 +48,7 @@ export class MarkdownDoc {
     this.active = null;  // the block being edited
     this.box = null;     // its text, or a table's cells
     this.cells = null;
-    this.source = null;  // the whole file as Markdown, while "Source" is on
+    this.source = null;  // the whole file as Markdown, while the pen (Source) is on
     this.conflict = false; this.saving = false; this.seq = 0;
     this.failed = null;    // why the last save failed; saving waits for Retry then
     this.restored = false; // showing edits a closed panel couldn't save
@@ -310,12 +310,12 @@ export class MarkdownDoc {
       : this.restored ? "Unsaved edits restored" : this.dirty ? "Edited" : this.savedAt ? "Saved" : "";
     return [
       ...(state ? [div().text_size(11.5).text_color(t.dim).child(state)] : []),
-      ...(this.canEdit ? [div().id(`${prefix}-source`).h(24).px(9).flex().items_center().rounded(6).cursor_pointer().text_size(12).font_medium()
+      ...(this.canEdit ? [div().id(`${prefix}-source`).h(24).px(5).flex().items_center().rounded(6).cursor_pointer()
         .when(Boolean(this.source), (el) => el.bg(t.selected).text_color(t.foreground))
         .when(!this.source, (el) => el.text_color(t.muted))
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip(this.source ? "Back to the formatted document" : "Edit the whole file as Markdown")
-        .on_click((_e, cx) => this.toggleSource(cx)).child(this.source ? "Formatted" : "Source")] : []),
+        .on_click((_e, cx) => this.toggleSource(cx)).child(svg(`${this.icons}/pen.svg`).size(14))] : []),
     ];
   }
 

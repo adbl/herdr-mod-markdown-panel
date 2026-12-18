@@ -9,25 +9,29 @@ import { markdownApi } from "./platform-markdown.js";
 // from his remix https://github.com/h0ru5/herdr-md-review.
 // Changed by adbl (https://github.com/adbl): md-view, panels reused per tab and pane, one text size
 // for every panel with zoom commands, palette entries, edits kept when a panel closes unsaved,
-// prepared diffs (md-diff, md-view --diff) shown read only, a review's changes since its baseline.
+// a file's changes since a baseline (md-view --rev, --base), prepared diffs (md-view --diff) shown read only.
 // markdown-handler.sh leaves .md paths opened from outside in data/kanso-open; watchOpens picks them up.
-// bin/md-view opens a file in a split or a tab; bin/md-review does too, then waits for Done.
+// bin/md-view opens a file in a split or a tab; with --review it then waits for Done.
 // doc.js and blocks.js come from Kanso's kanso-panel.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, watchFolder, focused, spaces, panes, props, closeOverlay, run, theme, home, writeTextFile, nextCommand, shared, setShared } from "herdr";
+import { appHome, exec, readTextFile, watchFolder, focused, spaces, panes, props, closeOverlay, run, theme, home, writeTextFile, nextCommand, shared, setShared } from "herdr";
 import { MarkdownDoc, tildePath } from "./doc.js";
 import { DiffDoc } from "./diff-doc.js";
 import { afterMount } from "./pure.js";
 import { pollStart, pollNext, takeStamp, ArmPoll, asOf } from "./remote-file.js";
 
 const ICONS = "mods/markdown-panel/icons";
+const MDDIFF = "mods/markdown-panel/mddiff.py";
 const isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
 const folderOf = (path) => paths.dirname(path);
 const nameOf = (path) => paths.basename(path);
 const OPEN_DIR = "data/kanso-open", REVIEW_DIR = "data/markdown-review", WAITING_DIR = "data/markdown-review-waiting", DONE_DIR = "data/markdown-review-done";
-// md-review keeps a review's changes since its baseline here, as <pid>.json (see review.py).
-const CHANGES_DIR = "data/markdown-review-diffs";
+// What md-view said to compare each file with: { [path]: { base } | { rev } | { auto: true } }.
+const COMPARE_DIR = "data/markdown-panel-compare";
+// Whether a file with changes shows them (else the file itself), one choice for every panel.
+const SHOW_CHANGES_KEY = "markdown-panel.show-changes";
+const showChanges = () => shared(SHOW_CHANGES_KEY) !== false;
 const RECENT_MAX = 15;
 // One file per Markdown tab, named by tab id, holding the path it shows: md-view finds a file's tab here.
 const TABS_DIR = "data/markdown-panel-tabs";
@@ -60,7 +64,7 @@ export async function takeAllOpens(dir) {
 // The newest of them.
 export async function takeOpens(dir) { return (await takeAllOpens(dir)).at(-1) ?? null; }
 
-// The reviews `md-review` still waits on, as [{ id, path }]: one file per waiting process,
+// The reviews `md-view --review` still waits on, as [{ id, path }]: one file per waiting process,
 // named by its pid; one whose process is gone is removed.
 export async function waitingReviews(dir) {
   const r = await localService(markdownApi).waiting(dir);
@@ -89,8 +93,8 @@ export function recentIn(listing) {
 export default class MarkdownPanel extends View {
   init(_props, cx) {
     this.doc = null; this.files = null; this.recent = [];
-    this.reviewing = []; // the reviews `md-review` waits on ({ id, path }); their files show Done
-    this.changes = null; this.showChanges = false; // the shown file's review diff, and whether it is shown
+    this.reviewing = []; // the reviews `md-view --review` waits on ({ id, path }); their files show Done
+    this.compares = {}; this.changes = null; this.changesError = null; // the shown file's changes (a DiffDoc)
     this.notice = null;
     const { on, folder } = placeOf(focused(), spaces(), home());
     this.on = on; this.folder = folder;
@@ -106,6 +110,7 @@ export default class MarkdownPanel extends View {
       this.watchOpens(cx, REVIEW_DIR, true);
     }
     this.watchReviews(cx);
+    this.watchCompares(cx);
     this.watchCommands(cx);
     afterMount(cx, (cx) => {
       this.list(cx); this.findRecent(focused()?.terminal ?? null, cx);
@@ -173,7 +178,7 @@ export default class MarkdownPanel extends View {
     const doc = this.doc;
     if (!doc) { this.list(cx); this.findRecent(focused()?.terminal ?? null, cx); return; }
     if (doc.editing) return;
-    this.poll = pollStart(); doc.load(cx); this.changes?.load(cx);
+    this.poll = pollStart(); doc.load(cx); this.diffAgain(cx);
   }
 
   zoom(by, command) {
@@ -182,7 +187,7 @@ export default class MarkdownPanel extends View {
     setShared(SCALE_KEY, { scale: stepScale(docScale(), by), at: Date.now(), by: command });
   }
 
-  // What waits is kept by md-review itself, so closing the window or many agents asking at once loses none.
+  // What waits is kept by md-view --review itself, so closing the window or many agents asking at once loses none.
   watchReviews(cx) {
     const dir = paths.join(appHome(), WAITING_DIR);
     cx.spawn(async (cx) => {
@@ -190,7 +195,6 @@ export default class MarkdownPanel extends View {
         await localService(fileApi).mkdir(dir);
         for (;;) {
           this.reviewing = await waitingReviews(dir);
-          this.attachChanges(cx);
           cx.notify();
           await watchFolder(dir);
         }
@@ -200,7 +204,7 @@ export default class MarkdownPanel extends View {
 
   // Saves what you typed in the file shown before, then shows this one.
   // on: the machine the file is on (null: this one); paths opened from outside are here.
-  // review: `md-review` waits on it. While the file shown before can't be saved (a conflict
+  // review: `md-view --review` waits on it. While the file shown before can't be saved (a conflict
   // to settle), a review waits for it instead of being dropped, since an agent waits on it.
   // clicked: opened by a click in this panel (a list row, a link), so it can name its tab.
   open(path, cx, on = null, review = false, clicked = true) {
@@ -218,26 +222,54 @@ export default class MarkdownPanel extends View {
       this.doc = new MarkdownDoc(path, on, (to) => { if (isMarkdown(to)) this.open(to, cx, on); }, ICONS);
       this.doc.load(cx);
       this.watch(path, cx);
-      this.attachChanges(cx);
+      this.diffAgain(cx);
       this.showing(path, here);
       cx.notify();
     });
   }
 
-  // A review with a baseline has a diff of the file that md-review keeps current: shown first,
-  // the file itself a click away. The newest review of the file counts.
-  attachChanges(cx) {
-    const doc = this.doc instanceof MarkdownDoc && !this.doc.on ? this.doc : null;
-    const id = doc ? this.reviewing.filter((x) => x.path === doc.path).at(-1)?.id : null;
-    if (this.changes && this.changes.review === id && this.changes.of === doc) return;
-    this.changes = null;
-    if (!id) return;
-    const dir = paths.join(appHome(), CHANGES_DIR), changes = new DiffDoc(paths.join(dir, `${id}.json`), ICONS, true);
-    changes.review = id; changes.of = doc;
-    this.changes = changes; this.showChanges = true;
-    changes.load(cx);
+  watchCompares(cx) {
+    const dir = paths.join(appHome(), COMPARE_DIR);
     cx.spawn(async (cx) => {
-      try { while (this.changes === changes) { await watchFolder(dir); if (this.changes === changes) changes.load(cx); } } catch {}
+      try {
+        await localService(fileApi).mkdir(dir);
+        for (;;) {
+          const raw = await readTextFile(paths.join(dir, "compare.json")).catch(() => null);
+          let all = {};
+          try { all = JSON.parse(raw ?? "{}") ?? {}; } catch {}
+          const path = this.doc?.path, before = JSON.stringify(this.compares[path]);
+          this.compares = all;
+          if (path && JSON.stringify(all[path]) !== before) this.diffAgain(cx);
+          await watchFolder(dir);
+        }
+      } catch { /* no folder: no changes shown */ }
+    });
+  }
+
+  // The file's changes since what md-view said to compare it with, prepared by mddiff.py again
+  // whenever the file changes. One run at a time; a change meanwhile runs it once more after.
+  diffAgain(cx) {
+    const doc = this.doc instanceof MarkdownDoc && !this.doc.on ? this.doc : null;
+    const spec = doc ? this.compares[doc.path] : null;
+    if (!spec) { this.changes = null; this.changesError = null; return; }
+    if (this.diffing) { this.diffPending = true; return; }
+    this.diffing = true; this.diffPending = false;
+    const args = spec.base ? ["--base", spec.base] : spec.rev ? ["--rev", spec.rev] : ["--auto"];
+    cx.spawn(async (cx) => {
+      const r = await exec("python3", ["-B", paths.join(appHome(), MDDIFF), ...args, doc.path], { cwd: folderOf(doc.path) })
+        .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      this.diffing = false;
+      if (this.doc === doc) {
+        const out = (r.stdout ?? "").trim();
+        this.changesError = r.code === 0 ? null : (r.stderr || "mddiff.py failed").trim().replace(/^mddiff: /, "");
+        if (r.code !== 0 || !out) this.changes = null;
+        else {
+          if (this.changes?.of !== doc) { this.changes = new DiffDoc(null, ICONS, true); this.changes.of = doc; }
+          this.changes.show(out);
+        }
+        cx.notify();
+      }
+      if (this.diffPending) this.diffAgain(cx);
     });
   }
 
@@ -271,7 +303,7 @@ export default class MarkdownPanel extends View {
     const doc = this.doc, dir = folderOf(path);
     if (!doc?.on) {
       cx.spawn(async (cx) => {
-        try { while (this.doc === doc) { await watchFolder(dir); if (this.doc === doc) doc.load(cx); } } catch {}
+        try { while (this.doc === doc) { await watchFolder(dir); if (this.doc === doc) { doc.load(cx); this.diffAgain(cx); } } } catch {}
       });
       return;
     }
@@ -309,17 +341,17 @@ export default class MarkdownPanel extends View {
     });
   }
 
-  // Saves, tells `md-review` the review is finished, closes.
+  // Saves, tells `md-view --review` the review is finished, closes.
   done(cx) {
     const doc = this.doc, here = clickedTab();
     if (!doc) return;
     cx.spawn(async (cx) => {
       if (!(await doc.flush())) { cx.notify(); return; }
-      // Every md-review waiting on this file is answered.
+      // Every review waiting on this file is answered.
       const ids = this.reviewing.filter((x) => x.path === doc.path).map((x) => x.id);
       const dir = paths.join(appHome(), DONE_DIR);
       const r = await localService(fileApi).mkdir(dir).then(() => localService(fileApi).touch(ids.map((id) => paths.join(dir, id)))).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
-      if (r.code !== 0) { this.notice = `md-review was not told: ${(r.stderr || "the marker could not be written").trim()}`; cx.notify(); return; }
+      if (r.code !== 0) { this.notice = `The review was not told: ${(r.stderr || "the marker could not be written").trim()}`; cx.notify(); return; }
       this.reviewing = this.reviewing.filter((x) => x.path !== doc.path); this.notice = null;
       // In a window, another review still waiting is shown rather than closing; in tabs each review has its own.
       if (this.reviewing.length && this.window) this.open(this.reviewing.at(-1).path, cx, null, true); else this.closePanel(cx, here);
@@ -347,12 +379,13 @@ export default class MarkdownPanel extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => action(cx))
       .child(svg(`${ICONS}/${icon}.svg`).size(14));
     const reviewing = Boolean(doc) && !doc.on && this.reviewing.some((x) => x.path === doc.path);
-    // Without a diff (md-review compared with nothing, or it is not written yet) the file shows.
-    const changes = this.changes?.of === doc && this.changes.data ? this.changes : null;
-    const view = changes && this.showChanges ? changes : doc;
-    const changesToggle = changes ? [changes.toggle(t, "md-changes", svg(`${ICONS}/file-diff.svg`).size(14), this.showChanges,
-      this.showChanges ? "Edit: the file itself" : `Changes since ${changes.data.old}`,
-      () => { this.showChanges = !this.showChanges; if (this.showChanges) doc.close(); })] : [];
+    // Without a diff (nothing to compare with, or mddiff.py not done yet) the file shows.
+    const changes = this.changes?.of === doc && this.changes.data ? this.changes : null, shown = showChanges();
+    const view = changes && shown ? changes : doc;
+    const changesToggle = changes ? [changes.toggle(t, "md-changes", svg(`${ICONS}/file-diff.svg`).size(14), shown,
+      shown ? "Edit: the file itself" : `Changes since ${changes.data.old}`,
+      () => { setShared(SHOW_CHANGES_KEY, !shown); if (!shown) doc.close(); })] : [];
+    const notice = this.notice ?? (doc && this.changesError ? `Changes not shown: ${this.changesError}` : null);
     return v_flex().id("markdown-panel").key_context("MarkdownPanel").track_focus(this.handle)
       .on_action("markdown_panel_escape", (_e, cx) => { if (doc && doc.active !== null) { doc.close(); cx.notify(); } else if (props()?.overlay) this.closePanel(cx); })
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
@@ -364,14 +397,12 @@ export default class MarkdownPanel extends View {
           .child(div().truncate().text_size(11).text_color(t.dim).child(changes && view === changes ? changes.subtitle : doc?.subtitle ?? `${tildePath(doc ? folderOf(doc.path) : this.folder, doc ? doc.on : this.on)}${doc?.held ? ` · ${asOf(doc.held.at, Date.now())}` : ""}`)))
         .children(view ? view.controls(t, view === changes ? "md-changes" : "md") : [])
         .children(changesToggle)
-        // A diff is read again whenever it is written.
-        .when(Boolean(doc) && !doc.editing && !(view instanceof DiffDoc), (el) => el.child(button("md-refresh", "refresh", doc.held ? "Retry" : "Read again", (cx) => this.refresh(cx))))
         .when(reviewing, (el) => el.child(div().id("md-done").flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(12)
           .bg(t.raised).border_1().border_color(t.border).tooltip("Review done: tell the agent").hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.done(cx)).child("Done")))
         // A pane or tab closes with Herdr's own pane buttons; a window has none.
         .when(this.window, (el) => el.child(button("md-close", "close", "Close", (cx) => this.closePanel(cx)))))
-      .when(Boolean(this.notice), (el) => el.child(div().flex_none().px(14).py(6).text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.notice ?? "")))
+      .when(Boolean(notice), (el) => el.child(div().flex_none().px(14).py(6).text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(notice ?? "")))
       .child(view ? view.body(t, view === changes ? "md-changes" : "md-doc") : this.listView(t));
   }
 

@@ -22,7 +22,7 @@ const frontMarks = (md, marks) => {
 };
 
 export class DiffDoc {
-  // path: the prepared diff, a JSON file on this machine.
+  // path: the prepared diff, a JSON file on this machine (null: handed over with show).
   // review: a review's changes, shown to read the file by: no folding of unchanged blocks.
   constructor(path, icons, review = false) {
     this.path = path; this.on = null; this.icons = icons; this.inReview = review;
@@ -45,6 +45,14 @@ export class DiffDoc {
   get subtitle() { return this.data ? `${this.data.old} → ${this.data.new}` : ""; }
 
   rescale(scale) { this.scale = scale; }
+
+  // A diff handed over as text instead of read from path.
+  show(raw) {
+    try {
+      if (raw !== this.raw) { this.data = readDiff(raw); this.views = {}; this.raw = raw; this.heights = []; }
+      this.error = null;
+    } catch (e) { this.error = `Cannot show this diff: ${e?.message ?? e}`; }
+  }
 
   load(cx) {
     cx.spawn(async (cx) => {

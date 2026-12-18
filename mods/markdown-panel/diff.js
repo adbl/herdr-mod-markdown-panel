@@ -1,5 +1,5 @@
 // By adbl (https://github.com/adbl). Apache-2.0.
-// Lays a prepared diff out as Markdown blocks; the diffing itself is done by whoever prepared it (md-diff).
+// Lays a prepared diff out as Markdown blocks; the diffing itself is done by whoever prepared it (mddiff.py).
 // A prepared diff: { title?, path?, old?, new?, diff: [[op, text], …] }, op "=" (kept), "-" (removed)
 // or "+" (added). The old text is the "=" and "-" texts joined, the new text the "=" and "+" texts.
 import { parseBlocks } from "./blocks.js";
