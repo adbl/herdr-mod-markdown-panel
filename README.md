@@ -29,15 +29,16 @@ To update, `git pull` in the clone and copy the folder again.
 The palette has refresh, zoom in and zoom out while a panel has focus; the
 text size is shared by every panel.
 
-## `md-view` and `md-review`
+## `md-view`, `md-review` and `md-diff`
 
-Two shell scripts in `mods/markdown-panel` for macOS and Linux. They need
+Three scripts in `mods/markdown-panel` for macOS and Linux. They need
 `python3` and work only in a terminal inside Herdr. Put them on your `PATH`,
 for example:
 
 ```sh
 ln -s ~/.config/herdr-app/mods/markdown-panel/md-view ~/.local/bin/md-view
 ln -s ~/.config/herdr-app/mods/markdown-panel/md-review ~/.local/bin/md-review
+ln -s ~/.config/herdr-app/mods/markdown-panel/md-diff ~/.local/bin/md-diff
 ```
 
 ```sh
@@ -45,7 +46,38 @@ md-view notes.md          # beside this terminal; a panel already showing it is 
 md-view --tab notes.md    # in a tab of its own
 md-review plan.md         # the same, then waits for Done and prints your edits as a diff
 md-review --tab plan.md
+md-diff --git plan.md     # what changed since HEAD (--git <rev> plan.md: since <rev>)
+md-diff old.md new.md     # what changed from old.md to new.md; --tab works here too
 ```
+
+### Diffs
+
+A diff shows the whole document, read only. Removed and added blocks are tinted
+red and green. A block that changed is shown once, with the removed text put
+back struck through and the added text marked. Two buttons in the header switch
+the view:
+
+- Before / after (two stacked rows): each changed block as it was, above what
+  it became. The choice is shared by every diff panel.
+- Changes only (±): fold away the blocks that did not change. Running `md-diff` again with the same
+arguments updates the panel already showing it.
+
+The panel does no diffing. It shows a prepared diff, a JSON file that any tool
+can write and open with `md-view --diff <file.json>`:
+
+```json
+{
+  "title": "plan.md",
+  "path": "/abs/path/plan.md",
+  "old": "HEAD",
+  "new": "working copy",
+  "diff": [["=", "kept text"], ["-", "removed text"], ["+", "added text"]]
+}
+```
+
+The old text is the `=` and `-` texts joined, the new text the `=` and `+`
+texts. Only `diff` is required. `md-diff --json` prints the diff instead of
+opening it.
 
 ### Letting coding agents use them
 

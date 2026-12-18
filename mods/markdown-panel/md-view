@@ -3,18 +3,24 @@
 # Opens a Markdown file in Herdr's markdown panel and returns.
 #   md-view <file.md>        split in beside the calling terminal
 #   md-view --tab <file.md>  in a tab of its own
+#   md-view --diff <file.json>  a prepared diff (see md-diff), read only; with --tab too
 #   md-view --rule           the rule for agents, printed only inside Herdr
 # A panel already showing the file there is shown instead of opening another.
 # Herdr terminals set HC_TERMINAL_ID; outside Herdr there is no panel to open.
 if [ "$1" = --rule ]; then
   # printf, not a here-document: sh keeps those in a temp file, which a sandbox may not allow.
-  [ -n "$HC_TERMINAL_ID" ] && printf '%s\n' '## Showing Markdown in Herdr' \
-    'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. For my review, use `md-review`.'
+  [ -n "$HC_TERMINAL_ID" ] || exit 0
+  diff=; command -v md-diff >/dev/null 2>&1 && diff=' To show me what changed in one, run `md-diff --git <file>` (the changes since HEAD; `--git <rev> <file>` for another revision) or `md-diff <old> <new>`.'
+  printf '%s\n' '## Showing Markdown in Herdr' \
+    "To show me a Markdown file, run \`md-view <file>\` (\`--tab\`: in its own tab). No output means it opened successfully.$diff For my review, use \`md-review\`."
   exit 0
 fi
 [ -n "$HC_TERMINAL_ID" ] || { echo "md-view: not running inside Herdr; give the path in chat instead" >&2; exit 2; }
 mode=split; [ "$1" = --tab ] && { mode=tab; shift; }
-[ -n "$1" ] || { echo "usage: md-view [--tab] <file.md>" >&2; exit 1; }
+# The panel's props name what it shows: {"file": …} or {"diff": …}.
+key=file; [ "$1" = --diff ] && { key=diff; shift; }
+[ "$mode" = split ] && [ "$1" = --tab ] && { mode=tab; shift; }
+[ -n "$1" ] || { echo "usage: md-view [--tab] [--diff] <file>" >&2; exit 1; }
 # A sandbox can hide files the caller sees: report the reason, not just "missing".
 err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-view: cannot read $1: ${err##*: }" >&2; exit 1; }
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
@@ -22,6 +28,15 @@ p=$(realpath "$1")
 tabs=$home/data/markdown-panel-tabs panes=$home/data/markdown-panel-panes
 fail() { echo "md-view: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+# A tab shows the file's name; a diff's is its title.
+name=$(python3 -c '
+import json, os, sys
+path, key = sys.argv[1:]
+title = None
+if key == "diff":
+    try: d = json.load(open(path, encoding="utf-8")); title = d.get("title") or (d.get("path") and os.path.basename(d["path"]))
+    except Exception: pass
+print(f"{title} (changes)" if title else os.path.basename(path))' "$p" "$key") || fail "cannot read $p"
 
 if [ "$mode" = tab ]; then
   # The panel records each tab's file in $tabs.
@@ -34,7 +49,7 @@ if [ "$mode" = tab ]; then
   if [ -n "$tab" ]; then
     herdr-app do tab.select --id "$tab" >/dev/null || fail "cannot show the tab for $p"
   else
-    args=$(python3 -c 'import json, os, sys; print(json.dumps({"mod": "markdown-panel", "name": os.path.basename(sys.argv[1]), "props": {"file": sys.argv[1]}}))' "$p") || fail "cannot build the tab arguments"
+    args=$(python3 -c 'import json, sys; print(json.dumps({"mod": "markdown-panel", "name": sys.argv[3], "props": {sys.argv[2]: sys.argv[1]}}))' "$p" "$key" "$name") || fail "cannot build the tab arguments"
     made=$(herdr-app do tab.new "$args") || fail "cannot open the markdown panel (is it installed?)"
     # The panel can't tell which tab is its own when it starts, so the record is made here.
     tab=$(printf '%s' "$made" | field tab) && mkdir -p "$tabs" && printf '%s' "$p" > "$tabs/$tab"
@@ -64,7 +79,7 @@ for f in "$panes/${tab}_"*; do
   herdr-app do pane.focus --pane "${f##*_}" >/dev/null 2>&1 && exit 0
   rm -f "$f"
 done
-args=$(python3 -c 'import json, sys; print(json.dumps({"direction": "right", "pane": sys.argv[2], "mod": "markdown-panel", "props": {"file": sys.argv[1]}}))' "$p" "$pane") || fail "cannot build the split arguments"
+args=$(python3 -c 'import json, sys; print(json.dumps({"direction": "right", "pane": sys.argv[2], "mod": "markdown-panel", "props": {sys.argv[3]: sys.argv[1]}}))' "$p" "$pane" "$key") || fail "cannot build the split arguments"
 made=$(herdr-app do pane.split "$args") || fail "cannot open the markdown panel (is it installed?)"
 split=$(printf '%s' "$made" | field pane) && mkdir -p "$panes" && printf '%s' "$p" > "$panes/${tab}_$split"
 exit 0

@@ -8,7 +8,8 @@ import { markdownApi } from "./platform-markdown.js";
 // Reviews (md-review and Done), Escape and "From this terminal" by Johannes Hund (https://github.com/h0ru5),
 // from his remix https://github.com/h0ru5/herdr-md-review.
 // Changed by adbl (https://github.com/adbl): md-view, panels reused per tab and pane, one text size
-// for every panel with zoom commands, palette entries, edits kept when a panel closes unsaved.
+// for every panel with zoom commands, palette entries, edits kept when a panel closes unsaved,
+// prepared diffs (md-diff, md-view --diff) shown read only.
 // markdown-handler.sh leaves .md paths opened from outside in data/kanso-open; watchOpens picks them up.
 // bin/md-view opens a file in a split or a tab; bin/md-review does too, then waits for Done.
 // doc.js and blocks.js come from Kanso's kanso-panel.
@@ -16,6 +17,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, exec, watchFolder, focused, spaces, panes, props, closeOverlay, run, theme, home, writeTextFile, nextCommand, shared, setShared } from "herdr";
 import { MarkdownDoc, tildePath } from "./doc.js";
+import { DiffDoc } from "./diff-doc.js";
 import { afterMount } from "./pure.js";
 import { pollStart, pollNext, takeStamp, ArmPoll, asOf } from "./remote-file.js";
 
@@ -90,7 +92,7 @@ export default class MarkdownPanel extends View {
     const { on, folder } = placeOf(focused(), spaces(), home());
     this.on = on; this.folder = folder;
     this.window = Boolean(props()?.overlay); // else a tab or pane
-    this.fromFile = Boolean(props()?.file); // opened for one file: no list to go back to
+    this.fromFile = Boolean(props()?.file || props()?.diff); // opened for one file: no list to go back to
     this.handle = cx.focus_handle();
     // A binding, not on_key_down: a focused Textarea takes Escape first.
     cx.bind_keys(["MarkdownPanel", "MarkdownPanel > Input"].map((context) => ({ keystroke: "escape", action: "markdown_panel_escape", context })));
@@ -104,9 +106,10 @@ export default class MarkdownPanel extends View {
     this.watchCommands(cx);
     afterMount(cx, (cx) => {
       this.list(cx); this.findRecent(focused()?.terminal ?? null, cx);
-      const file = props()?.file;
+      const file = props()?.file, diff = props()?.diff;
       // md-view named this tab or split and recorded its file already.
-      if (file) this.open(file, cx, props()?.on ?? null, false, false);
+      if (diff) this.openDiff(diff, cx);
+      else if (file) this.open(file, cx, props()?.on ?? null, false, false);
     });
   }
 
@@ -216,6 +219,14 @@ export default class MarkdownPanel extends View {
     });
   }
 
+  // A prepared diff, read again whenever its file is written.
+  openDiff(path, cx) {
+    this.doc = new DiffDoc(path, ICONS);
+    this.doc.load(cx);
+    this.watch(path, cx);
+    cx.notify();
+  }
+
   // Records which file the panel shows (null: the list) and, when the tab is its own, names it after the file.
   showing(path, here) {
     if (!here) return;
@@ -321,8 +332,8 @@ export default class MarkdownPanel extends View {
       .child(h_flex().h(42).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border)
         .when(Boolean(doc) && !this.fromFile, (el) => el.child(button("md-back", "chevron-left", "Markdown in this folder", (cx) => this.back(cx))))
         .child(v_flex().flex_1().min_w(0).pl(doc && !this.fromFile ? 0 : 4)
-          .child(div().truncate().font_semibold().child(doc ? nameOf(doc.path) : "Markdown"))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(`${tildePath(doc ? folderOf(doc.path) : this.folder, doc ? doc.on : this.on)}${doc?.held ? ` · ${asOf(doc.held.at, Date.now())}` : ""}`)))
+          .child(div().truncate().font_semibold().child(doc ? doc.title ?? nameOf(doc.path) : "Markdown"))
+          .child(div().truncate().text_size(11).text_color(t.dim).child(doc?.subtitle ?? `${tildePath(doc ? folderOf(doc.path) : this.folder, doc ? doc.on : this.on)}${doc?.held ? ` · ${asOf(doc.held.at, Date.now())}` : ""}`)))
         .children(doc ? doc.controls(t, "md") : [])
         .when(Boolean(doc) && !doc.editing, (el) => el.child(button("md-refresh", "refresh", doc.held ? "Retry" : "Read again", (cx) => this.refresh(cx))))
         .when(reviewing, (el) => el.child(div().id("md-done").flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(12)
