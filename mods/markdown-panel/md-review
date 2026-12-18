@@ -17,7 +17,9 @@ if [ "$1" = --rule ]; then
 fi
 [ -n "$HC_TERMINAL_ID" ] || { echo "md-review: not running inside Herdr; ask for the review in chat instead" >&2; exit 2; }
 mode=; [ "$1" = --tab ] && { mode=--tab; shift; }
-[ -f "$1" ] || { echo "usage: md-review [--tab] <file.md>" >&2; exit 1; }
+[ -n "$1" ] || { echo "usage: md-review [--tab] <file.md>" >&2; exit 1; }
+# A sandbox can hide files the caller sees: report the reason, not just "missing".
+err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-review: cannot read $1: ${err##*: }" >&2; exit 1; }
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 p=$(realpath "$1")
 waiting=$home/data/markdown-review-waiting done_dir=$home/data/markdown-review-done
