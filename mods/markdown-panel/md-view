@@ -4,7 +4,7 @@
 #   md-view <file.md>                 split in beside the calling terminal
 #   md-view --tab <file.md>           in a tab of its own
 #   md-view --rev <rev> <file.md>     showing the changes since that git revision
-#   md-view --base <old> <file.md>    showing the changes since that file
+#   md-view --base <original> <file.md>  showing the changes since that file
 #   md-view --diff <file.json>        a prepared diff (see mddiff.py), read only
 #   md-view --review ...              then waits for Done and prints the reviewer's edits (see review.py)
 #   md-view --rule                    the rule for agents, printed only inside Herdr
@@ -15,9 +15,11 @@ if [ "$1" = --rule ]; then
   # printf, not a here-document: sh keeps those in a temp file, which a sandbox may not allow.
   [ -n "$HC_TERMINAL_ID" ] || exit 0
   printf '%s\n' '## Markdown in Herdr' \
-    'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. When the file is committed in git and changed, I see what changed since HEAD; to compare with something else, add `--base <old file>` or `--rev <rev>`. If it says it is not running inside Herdr, give me the path in chat instead.' \
+    'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. If it says it is not running inside Herdr, give me the path in chat instead.' \
     '' \
-    'When you want my review of a Markdown file (plan, draft, spec), run `md-view --review <file>` in the background. It exits when I click Done, printing my edits as a diff: treat that diff as my review comments and act on them. If you change an existing file for my review and it isn'\''t committed, or has uncommitted changes before you start, copy it to your scratch or temp directory before your first edit, then add `--base <copy>`, the same in every round of the review. If you write a new version as a new file, use `--base <the old file>`.'
+    'When the file is committed in git and changed, `md-view` shows me what changed since HEAD (`--rev <rev>`: since another revision). Before you change an existing Markdown file that isn'\''t committed, or has uncommitted changes, copy it to your scratch or temp directory, so you can show me what changed with `md-view --base <original-copy> <file>`. If you write a new version as a new file, use `--base <original-file>`. When I ask to see the changes in a Markdown file, show them with `md-view`; don'\''t write a diff yourself.' \
+    '' \
+    'When you want my review of a Markdown file (plan, draft, spec), run `md-view --review <file>` in the background, with the same `--base` in every round. It exits when I click Done, printing my edits as a diff: treat that diff as my review comments and act on them.'
   exit 0
 fi
 [ -n "$HC_TERMINAL_ID" ] || { echo "md-view: not running inside Herdr; give the path in chat instead" >&2; exit 2; }
@@ -28,7 +30,7 @@ if [ -n "$review" ]; then
   # -B: nothing written beside the mod.
   exec python3 -B "$(dirname "$(realpath "$0")")/review.py" "$@"
 fi
-usage() { echo "usage: md-view [--tab] [--review] [--rev <rev> | --base <old> | --diff] <file>" >&2; exit 1; }
+usage() { echo "usage: md-view [--tab] [--review] [--rev <rev> | --base <original> | --diff] <file>" >&2; exit 1; }
 # The panel's props name what it shows: {"file": …} or {"diff": …}.
 mode=split key=file rev= base=
 while [ $# -gt 1 ]; do

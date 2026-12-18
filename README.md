@@ -50,7 +50,7 @@ md-view --review --tab --base plan.orig.md plan.md
 ### Changes
 
 A file opened with `md-view` shows what changed in it: since
-`--base <file>`, since `--rev <rev>`, or else since git's HEAD. A file that is
+`--base <original>`, since `--rev <rev>`, or else since git's HEAD. A file that is
 new, not committed or no different from HEAD opens as it is.
 
 The changes show in the whole document, read only. Removed and added blocks are

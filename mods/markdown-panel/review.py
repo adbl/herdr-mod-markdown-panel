@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 from mddiff import Failure, read
 
-USAGE = "usage: md-view --review [--tab] [--rev <rev> | --base <file>] <file.md>"
+USAGE = "usage: md-view --review [--tab] [--rev <rev> | --base <original>] <file.md>"
 
 
 def fail(message, code=1):
