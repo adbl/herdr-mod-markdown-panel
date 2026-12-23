@@ -56,23 +56,34 @@ export function marksIn(ranges, b) {
 const touches = (ranges, b) => ranges.some(([s, e]) => s < b.end && e > b.start);
 const whole = (b, marks) => marks.reduce((sum, [s, e]) => sum + solid(b.md.slice(s, e)), 0) >= solid(b.md);
 
+// The old text's ranges that a new block kept.
+const keptIn = (runs, b, newText) => runs.filter((r) => r.op === "=")
+  .map((r) => [Math.max(r.ns, b.start), Math.min(r.ne, b.end), r.os - r.ns])
+  .filter(([s, e]) => e > s && newText.slice(s, e).trim())
+  .map(([s, e, by]) => [s + by, e + by]);
+
 // The document to show, in order: [{ side: "old" | "new", kind: "same" | "added" | "removed" | "changed", block, md, marks }].
-// A block that lost text is shown as it was, right before the block it became.
+// A changed block is shown as it was, right before the block it became, also when it only gained text.
 export function layout(segs) {
   const runs = runsOf(segs);
   const oldText = segs.filter(([op]) => op !== "+").map(([, t]) => t).join("");
   const newText = segs.filter(([op]) => op !== "-").map(([, t]) => t).join("");
   const removed = runs.filter((r) => r.op === "-").map((r) => [r.os, r.oe]);
   const added = runs.filter((r) => r.op === "+").map((r) => [r.ns, r.ne]);
-  const before = spans(oldText).filter((b) => b.kind !== "blank")
-    .filter((b) => touches(removed, b)).map((b) => ({ ...b, marks: marksIn(removed, b) }))
+  const olds = spans(oldText).filter((b) => b.kind !== "blank").map((b) => ({ ...b, marks: marksIn(removed, b) }))
     .map((b) => ({ side: "old", kind: b.marks.length && whole(b, b.marks) ? "removed" : "changed", block: b.kind, md: b.md, marks: b.marks, start: b.start, end: b.end, at: newAt(runs, b.start), to: newAt(runs, b.end) }));
+  const cut = olds.filter((o) => touches(removed, o));
   const after = spans(newText).map((b) => {
     const marks = marksIn(added, b);
-    const touched = before.some((o) => o.kind === "changed" && o.at < b.end && o.to > b.start);
+    const touched = cut.some((o) => o.kind === "changed" && o.at < b.end && o.to > b.start);
     const kind = marks.length && whole(b, marks) ? "added" : marks.length || touches(added, b) || touched ? "changed" : "same";
     return { side: "new", kind, block: b.kind, md: b.md, marks, start: b.start, end: b.end };
   });
+  const grown = after.filter((b) => b.kind === "changed" && b.block !== "blank").flatMap((b) => {
+    const kept = keptIn(runs, b, newText);
+    return olds.filter((o) => !cut.includes(o) && o.md !== b.md && touches(kept, o));
+  });
+  const before = olds.filter((o) => cut.includes(o) || grown.includes(o));
   // A changed old block goes right before the block it became; a removed one after the block it lands in.
   const slot = (o) => {
     const j = after.findIndex((b) => (o.kind === "removed" ? b.start >= o.at : b.end > o.at));
