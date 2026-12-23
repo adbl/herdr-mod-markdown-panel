@@ -17,7 +17,9 @@ if [ "$1" = --rule ]; then
   printf '%s\n' '## Markdown in Herdr' \
     'To show me a Markdown file, run `md-view <file>` (`--tab`: in its own tab). No output means it opened successfully. If it says it is not running inside Herdr, give me the path in chat instead.' \
     '' \
-    'When the file is committed in git and changed, `md-view` shows me what changed since HEAD (`--rev <rev>`: since another revision). Before you change an existing Markdown file that isn'\''t committed in git, copy it to your scratch directory (not /tmp, which may be hidden from md-view), so you can show me what changed with `md-view --base <original-copy> <file>`. If you write a new version as a new file, use `--base <original-file>`. When I ask to see the changes in a Markdown file, show them with `md-view`; don'\''t write a diff yourself.' \
+    'When the file is committed in git and changed, `md-view` shows me what changed since HEAD (`--rev <rev>`: since another revision). Before you change an existing Markdown file that isn'\''t committed in git, copy it to /private/tmp/claude-'"$(id -u)"'/, so you can show me what changed with `md-view --base <original-copy> <file>`. If you write a new version as a new file, use `--base <original-file>`. When I ask to see the changes in a Markdown file, show them with `md-view`; don'\''t write a diff yourself.' \
+    '' \
+    'Files you show me must be in the current folder or under /private/tmp/claude-'"$(id -u)"'/, md-view can'\''t read anywhere else.' \
     '' \
     'When you want my review of a Markdown file (plan, draft, spec), run `md-view --review <file>` in the background, with the same `--base` in every round. It exits when I click Done, printing my edits as a diff: treat that diff as my review comments and act on them.'
   exit 0
@@ -45,13 +47,14 @@ done
 [ $# -eq 1 ] && [ -z "$rev" -o -z "$base" ] || usage
 [ "$key" = diff ] && [ -n "$rev$base" ] && usage
 # A sandbox can hide files the caller sees: report the reason, not just "missing".
-err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-view: cannot read $1: ${err##*: }" >&2; exit 1; }
+where="md-view can only read files in the current folder or under /private/tmp/claude-$(id -u)/"
+err=$(cat -- "$1" 2>&1 >/dev/null) || { echo "md-view: cannot read $1: ${err##*: }; $where" >&2; exit 1; }
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 p=$(realpath "$1")
 tabs=$home/data/markdown-panel-tabs panes=$home/data/markdown-panel-panes
 fail() { echo "md-view: $1" >&2; exit 1; }
 if [ -n "$base" ]; then
-  err=$(cat -- "$base" 2>&1 >/dev/null) || fail "cannot read $base: ${err##*: }"
+  err=$(cat -- "$base" 2>&1 >/dev/null) || fail "cannot read $base: ${err##*: }; $where"
   base=$(realpath "$base")
 fi
 # What the file's changes are shown since, for a panel showing it now or later (it runs mddiff.py).
